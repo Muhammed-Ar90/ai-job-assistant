@@ -25,7 +25,7 @@ An AI-powered full-stack web application that helps job seekers analyze their re
 |---|---|
 | Frontend | React (Vite) |
 | Backend | FastAPI (Python) |
-| AI | Groq API — Llama 3.3 70B |
+| AI | Groq API — gpt-oss-120b |
 | File Parsing | PyMuPDF + python-docx |
 | Deployment | Vercel (frontend) + Render (backend) |
 
