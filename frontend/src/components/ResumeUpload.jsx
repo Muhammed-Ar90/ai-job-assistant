@@ -37,7 +37,7 @@ function ResumeUpload({ onUpload }) {
 
       onUpload(data)
     } catch (err) {
-      setError("Could not connect to server. Is FastAPI running?")
+      setError("The server is waking up (free hosting). Please wait 30 seconds and try again.")
     } finally {
       setLoading(false)
     }

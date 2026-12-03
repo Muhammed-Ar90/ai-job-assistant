@@ -2,10 +2,13 @@ import os
 from dotenv import load_dotenv
 from groq import Groq
 import json
+import re
 
 load_dotenv(dotenv_path="../.env")
 
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+
+MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
 def analyze_job_description(jd_text):
     prompt = f"""You are a job description analyzer. Analyze the following job description and extract information.
@@ -24,11 +27,12 @@ SKILLS EXTRACTION RULES:
 - Prioritize skills explicitly under "Must Have", "Essential", or "Required" sections over "Good to Have" sections
 - Include 8-12 required skills for technically detailed job descriptions, not just 4-6
 
-KEYWORD EXTRACTION RULES:
-- Extract 8-12 important keywords, not just 3-4
-- Include domain-specific terms (e.g. specific platforms, methodologies, business context), not only generic tech terms
-- Include terms that are repeated multiple times in the JD — repetition signals importance
-- Include both technical terms (e.g. "fine-tuning", "causal inference") and contextual terms (e.g. "production systems", "OTT platforms")
+KEYWORD RULES:
+- Extract 8-12 important keywords
+- Include skills, tools, methods, and domain terms (e.g. "fine-tuning", "causal inference", "OTT platforms")
+- Include terms that are repeated multiple times in the JD, since repetition signals importance
+- Do NOT include the company name, the job title, location, or descriptions of the programme or perks (e.g. "mentor-led internship")
+- Do NOT include phrases that describe the work environment or setting (e.g. "production-facing problems", "fast-paced environment")
 
 Return ONLY a JSON object. No explanation. No markdown. No code blocks. No extra text before or after.
 
@@ -48,7 +52,7 @@ Job Description:
 """
 
     response = client.chat.completions.create(
-        model="llama-3.3-70b-versatile",
+        model=MODEL,
         messages=[
             {"role": "user", "content": prompt}
         ],
@@ -86,7 +90,7 @@ RESUME:
 SCORING RULES:
 - match_score: Calculate based on what percentage of required skills and keywords genuinely appear in the resume (directly or as close synonyms). Be realistic, not generous — a resume missing half the required skills should score below 50, not 70+.
 - ats_score: Simulate how a real ATS would score this resume. ATS systems do simple keyword matching, not semantic understanding. Penalize resumes that lack exact keyword matches even if synonyms are present.
-- missing_skills: List required skills that do NOT appear anywhere in the resume, even as synonyms. CRITICAL: Before listing any skill as missing, re-read the full resume text once more and confirm the exact word or a close synonym is truly absent. Double-check tool names and skill names specifically (e.g. Excel, SQL, Python) since these are often mentioned briefly within sentences rather than in a dedicated skills list.
+- missing_skills: Only list items from Required Skills here. Never list keywords, company names, or job titles as missing skills. List required skills that do NOT appear anywhere in the resume, even as synonyms. CRITICAL: Before listing any skill as missing, re-read the full resume text once more and confirm the exact word or a close synonym is truly absent. Double-check tool names and skill names specifically (e.g. Excel, SQL, Python) since these are often mentioned briefly within sentences rather than in a dedicated skills list.
 - strengths: List skills/keywords that DO appear in the resume and match well.
 - keyword_density: For each important keyword, state how many times it appears in the resume (0 if absent).
 - seniority_match: Compare the candidate's apparent experience level (based on resume content) against the required seniority. State if they are Underqualified, Good Fit, or Overqualified, with a one-sentence reason.
@@ -113,7 +117,7 @@ Exactly this format:
 """
 
     response = client.chat.completions.create(
-        model="llama-3.3-70b-versatile",
+        model=MODEL,
         messages=[
             {"role": "user", "content": prompt}
         ],
@@ -124,6 +128,12 @@ Exactly this format:
 
     try:
         result = json.loads(result_text)
+        for item in result.get("keyword_density", []):
+            pattern = r"(?<![A-Za-z])" + re.escape(item["keyword"]) + r"(?![A-Za-z])"
+            item["count"] = len(re.findall(pattern, resume_text, re.IGNORECASE))
+        kd = result.get("keyword_density", [])
+        if kd:
+            result["ats_score"] = round(100 * sum(1 for k in kd if k["count"] > 0) / len(kd))
         return result
     except json.JSONDecodeError:
         return {"error": "Could not parse AI response", "raw": result_text}
@@ -146,16 +156,15 @@ YOUR TASK:
 For each missing skill, suggest ONE realistic resume bullet point the candidate could add, based on plausible extensions of their existing experience or projects. 
 
 RULES:
-- For each missing skill, judge plausibility using these exact three conditions:
-  * CONDITION 1: The exact tool or library is mentioned anywhere in their resume (e.g. resume mentions "Pandas" → "Data Engineering with Pandas" is plausible)
-  * CONDITION 2: The same category of work is explicitly described in their resume (e.g. resume mentions "built data pipelines" → "Data Engineering" is plausible)
-  * CONDITION 3: A closely related technique in the same domain is listed (e.g. resume mentions "RAG pipelines" → "Python-based ETL pipelines" is plausible since both involve data movement and transformation)
-- If AT LEAST ONE condition is met → classify as PLAUSIBLE EXTENSION
-- If NONE of the three conditions are met → classify as NOT A PLAUSIBLE EXTENSION
-- If PLAUSIBLE EXTENSION: write the bullet point in confident past tense, as a normal resume bullet (action verb + task + measurable outcome where possible)
-- If NOT A PLAUSIBLE EXTENSION: the bullet point text MUST use tentative/learning language such as "Exploring", "Currently learning", "Familiar with", or "Completed self-study in" — NEVER write it in confident past tense
-- The bullet point wording and the honesty_note MUST always match in tone — if honesty_note says "Requires actual experience", the bullet text must visibly reflect that uncertainty
-- Do not fabricate specific company names, exact percentages, or specific project details not mentioned in the resume. Use [X%] as placeholder where a number would go
+- For each missing skill, check the resume and pick ONE of three cases:
+  * CASE A (REWORD EXISTING): the resume already contains this work, even if worded differently (e.g. resume says "cleaned and validated datasets with Pandas" → "Data wrangling" is already covered). Reword that existing bullet using the missing keyword. honesty_note = "Reword existing experience"
+  * CASE B (PLAUSIBLE EXTENSION): the exact tool or library appears in the resume but not applied to this task. Write a modest bullet using only that tool. honesty_note = "Plausible extension"
+  * CASE C (NO EVIDENCE): nothing in the resume supports it. Use tentative language such as "Exploring", "Currently learning", "Familiar with". honesty_note = "Requires actual experience - mention as familiarity only"
+- Use ONLY tools, techniques, numbers, datasets and audiences that appear in the resume text. Never add specifics that are not in it (e.g. "real-time", "array formulas", "executives", "sales team", "pipelines")
+- If the resume already has a real number for that work, reuse it. Never invent a number or use a placeholder like [X%]
+- Do not add an outcome or business impact unless the resume states one
+- Do not state what a tool was used for unless the resume says so. Only use "Reword existing experience" when the resume already has a bullet describing the same work; if the tool only appears in the skills list, use "Plausible extension" instead
+- The bullet wording and the honesty_note MUST always match in tone
 - Keep each bullet point under 25 words
 
 Return ONLY a JSON object. No explanation. No markdown. No code blocks.
@@ -166,14 +175,14 @@ Exactly this format:
     {{
       "missing_skill": "skill name",
       "suggested_bullet": "the rewritten bullet point text",
-      "honesty_note": "Plausible extension" or "Requires actual experience - mention as familiarity only"
+      "honesty_note": "Reword existing experience" or "Plausible extension" or "Requires actual experience - mention as familiarity only"
     }}
   ]
 }}
 """
 
     response = client.chat.completions.create(
-        model="llama-3.3-70b-versatile",
+        model=MODEL,
         messages=[
             {"role": "user", "content": prompt}
         ],
@@ -210,13 +219,17 @@ CANDIDATE RESUME:
 
 COVER LETTER RULES:
 - Write in first person (I, my, me)
-- 3 paragraphs only: opening (why this role), middle (relevant experience mapped to requirements), closing (call to action)
-- Reference specific skills and projects from the resume that are relevant to this role — do not invent experience that isn't there
-- Naturally weave in 3-5 of the important keywords from the job description
+- 3 paragraphs only: opening (why this role), middle (the most relevant experience that is actually stated in the resume), closing (call to action)
+- Reference specific skills and projects from the resume that are relevant to this role. Do not invent experience that isn't there
+- Use up to 5 of the important keywords, but ONLY ones the resume genuinely supports. If the resume does not evidence a keyword, leave it out, even if the job asks for it. Using fewer keywords is fine
+- Do not claim teamwork, collaboration, stakeholder work, or any skill unless the resume states it
+- Keep internship work and personal projects separate. Do not attribute a skill or result to a job or project unless the resume describes it there
+- Use only numbers that appear in the resume, worded as they appear (e.g. "approximately 25-30%")
 - Keep total length under 300 words
-- Professional but not robotic — write like a real human, not a template
-- Do not include placeholders like [Company Name] or [Your Name] — write the letter as if ready to send, using "your team" instead of a company name
-- Start directly with "Dear Hiring Manager," — no preamble
+- Professional but not robotic. Write like a real human, not a template
+- Do not include placeholders like [Company Name] or [Your Name]. Write the letter as if ready to send, using "your team" instead of a company name
+- Start directly with "Dear Hiring Manager," with no preamble
+- Do not end a paragraph with a summary of qualities gained (e.g. "sharpened my problem-solving abilities", "developed strong teamwork"). End on a fact from the resume instead
 
 Return ONLY a JSON object. No explanation. No markdown. No code blocks.
 
@@ -229,7 +242,7 @@ Exactly this format:
 """
 
     response = client.chat.completions.create(
-        model="llama-3.3-70b-versatile",
+        model=MODEL,
         messages=[
             {"role": "user", "content": prompt}
         ],
@@ -308,7 +321,7 @@ Calculate overall_score as the sum of all 5 dimension scores.
 """
 
     response = client.chat.completions.create(
-        model="llama-3.3-70b-versatile",
+        model=MODEL,
         messages=[
             {"role": "user", "content": prompt}
         ],

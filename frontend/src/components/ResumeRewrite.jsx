@@ -94,11 +94,11 @@ function ResumeRewrite({ resumeText, missingSkills, roleTitle }) {
                 display: "inline-flex",
                 alignItems: "center",
                 gap: "4px",
-                ...(item.honesty_note === "Plausible extension"
+                ...(!item.honesty_note.startsWith("Requires")
                   ? { background: "#EAF3DE", color: "#3B6D11" }
                   : { background: "#FAEEDA", color: "#854F0B" })
               }}>
-                {item.honesty_note === "Plausible extension" ? "✓" : "⚠"} {item.honesty_note}
+                {!item.honesty_note.startsWith("Requires") ? "✓" : "⚠"} {item.honesty_note}
               </div>
             </div>
           ))}

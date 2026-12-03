@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import ResumeUpload from "./components/ResumeUpload"
 import JobDescriptionAnalyzer from "./components/JobDescriptionAnalyzer"
 import MatchResults from "./components/MatchResults"
@@ -13,6 +13,11 @@ function App() {
   const [matchData, setMatchData] = useState(null)
   const [matchLoading, setMatchLoading] = useState(false)
   const [matchError, setMatchError] = useState(null)
+
+
+    useEffect(() => {
+    fetch(`${import.meta.env.VITE_API_URL}/`).catch(() => {})
+  }, [])
 
   function handleUpload(data) {
     setResumeData(data)
@@ -215,7 +220,7 @@ function App() {
        {/* Step 6 - Application Tracker */}
       <div className="card">
         <div className="card-header">
-          <div className="step-badge">6</div>
+          <div className="step-badge">✦</div>
           <span className="card-title">Application tracker</span>
         </div>
         <ApplicationTracker
